@@ -1,0 +1,61 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: outbox-pattern
+  main:
+    banner-mode: "off"
+  datasource:
+    url: jdbc:postgresql://localhost:5432/outbox
+    username: outbox
+    password: outbox
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # Every setting here is a correctness decision, not tuning:
+      #   acks=all              anything weaker lets the broker acknowledge a
+      #                         write that a leader election then discards --
+      #                         and the relay will already have marked the row
+      #                         published.
+      #   retries=0             the relay owns retries. In-memory producer
+      #                         retries would hide failures from it.
+      #   enable.idempotence    must be off, because idempotent producers
+      #                         require retries > 0. The idempotence that
+      #                         matters here is the consumer's, not the
+      #                         producer's sequence numbers.
+      #   max.block.ms          how long send() waits for topic metadata.
+      #                         Bounds the failure when the topic is missing.
+      acks: all
+      retries: 0
+      properties:
+        enable.idempotence: false
+        max.block.ms: 5000
+        request.timeout.ms: 10000
+        delivery.timeout.ms: 15000
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      group-id: order-projection
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      # The consumer acknowledges its own offsets, after the side effect has
+      # been written. Auto-commit would acknowledge on a timer whether or not
+      # the work happened.
+      ack-mode: manual_immediate
+
+outbox:
+  topic: order.events
+  batch-size: 100
+  relay:
+    enabled: true
+    poll-interval-ms: 1000
+
+logging:
+  level:
+    dev.outbox: INFO
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level %-28logger{0} %msg%n"

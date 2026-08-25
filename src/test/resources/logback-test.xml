@@ -1,0 +1,20 @@
+<!-- Test runs are quiet except for the application itself, so what shows up
+     on the console is the relay publishing and the consumer projecting. -->
+<configuration>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} %-5level %-28logger{0} %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="WARN">
+    <appender-ref ref="CONSOLE"/>
+  </root>
+
+  <logger name="dev.outbox" level="INFO"/>
+
+  <!-- One test posts a deliberately invalid order to prove nothing is written
+       when the business write fails. Tomcat logs the resulting 500 with a full
+       stack trace, which is expected here and only gets in the way. -->
+  <logger name="org.apache.catalina.core.ContainerBase" level="OFF"/>
+</configuration>

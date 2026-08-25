@@ -1,0 +1,6 @@
+target/
+.metals/
+.bloop/
+*.log
+.env
+.DS_Store

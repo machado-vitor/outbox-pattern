@@ -5,7 +5,10 @@ PSQL  := docker exec -i outbox-postgres psql -U outbox -d $(DB) -v ON_ERROR_STOP
 JAR   := target/outbox-pattern.jar
 
 .DEFAULT_GOAL := help
-.PHONY: help up down reset logs ps psql migrate topic build test run load outbox tables consume
+CONNECT := http://localhost:8083
+
+.PHONY: help up down reset logs ps psql migrate topic build test run load outbox tables consume \
+        connector connector-status connector-rm run-cdc
 
 help:          ## list every target
 	@grep -hE '^[a-z-]+:.*?##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/' | expand -t16
@@ -45,6 +48,22 @@ test:          ## run the integration tests (starts its own postgres + kafka)
 
 run:           ## run api + relay + consumer  (make run RELAY=false to stop the relay)
 	java -jar $(JAR) --outbox.relay.enabled=$(or $(RELAY),true)
+
+run-cdc:       ## run api + consumer with the relay off
+	java -jar $(JAR) --outbox.relay.enabled=false
+
+## --- change data capture (debezium) ---------------------------------------
+
+connector:     ## register the debezium outbox connector
+	@jq .config connect/outbox-connector.json | curl -sf -XPUT $(CONNECT)/connectors/outbox-connector/config \
+	  -H 'content-type: application/json' --data-binary @- > /dev/null
+	@echo "outbox-connector registered"
+
+connector-status: ## connector and task state
+	@curl -sf $(CONNECT)/connectors/outbox-connector/status | jq .
+
+connector-rm:  ## delete the connector
+	@curl -sf -XDELETE $(CONNECT)/connectors/outbox-connector && echo "deleted"
 
 psql:          ## interactive shell on postgres
 	docker exec -it outbox-postgres psql -U outbox -d $(DB)

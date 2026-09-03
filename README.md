@@ -123,6 +123,40 @@ Stop it, `make run` normally, and the relay drains the backlog within a second.
 
 ---
 
+## Running it with Debezium instead of the relay
+
+```sh
+make up
+make migrate
+make connector
+make run-cdc
+```
+
+`published_at` is no longer updated: the replication slot tracks what has been
+published, not the table.
+
+Run the relay or the connector, never both.
+
+| Setting | Value |
+|---|---|
+| `wal_level` | `logical` (in `docker-compose.yml`) |
+| `plugin.name` | `pgoutput` |
+| `slot.name` | `outbox_slot` |
+| `table.include.list` | `public.outbox` |
+| `snapshot.mode` | `no_data` |
+
+The `EventRouter` SMT maps `aggregate_id` to the message key, `payload` to the
+value, and `event_id` / `event_type` to headers, on topic `order.events`.
+
+Replication slot state:
+
+```sh
+make psql
+> SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained FROM pg_replication_slots;
+```
+
+---
+
 ## Make targets
 
 `make help` lists them all. In full:
@@ -148,6 +182,15 @@ Stop it, `make run` normally, and the relay drains the backlog within a second.
 | `make test` | Run the integration tests — starts its own Postgres and Kafka |
 | `make run` | Run api + relay + consumer |
 | `make run RELAY=false` | Same, with the relay disabled — events pile up in `outbox` |
+| `make run-cdc` | api + consumer with the relay off |
+
+### Change data capture
+
+| Target | What it does |
+|---|---|
+| `make connector` | Register the Debezium outbox connector |
+| `make connector-status` | Connector and task state |
+| `make connector-rm` | Delete the connector |
 
 ### Watching it work
 
@@ -201,6 +244,10 @@ correctness decisions rather than tuning, and are commented in place.
 | `unpublished` never drops to 0 | The relay is off (`RELAY=false`) or the app is not running |
 | `projected` lags behind `orders` forever | The consumer is not running, or the topic is missing — run `make topic` |
 | Port 5432, 8080, 8081 or 9092 already in use | Something else is bound to it; stop it or change the mapping |
+| `make connector` fails to connect | Kafka Connect is not up yet — `make ps` and wait for `outbox-connect` to be healthy |
+| Connector state is `FAILED` | `make connector-status` prints the trace. Most often `wal_level` is still `replica` — `make reset && make up` |
+| Every event arrives twice | The relay and the connector are both running — use `make run-cdc`, not `make run` |
+| Disk filling up with no connector running | An orphaned replication slot — re-register the connector, or `SELECT pg_drop_replication_slot('outbox_slot')` |
 
 ---
 
@@ -209,5 +256,5 @@ correctness decisions rather than tuning, and are commented in place.
 A POC, not a production outbox: no concurrent relays (the claim is a plain
 `SELECT` — `FOR UPDATE SKIP LOCKED` is the fix), no retry/backoff/DLQ, no
 retention on the `outbox` table, ~1s of publish latency from polling, no
-metrics, and no CDC alternative. Each is a real concern; none of them is the
-pattern itself.
+metrics, and no monitoring of replication-slot lag. Each is a real concern;
+none of them is the pattern itself.

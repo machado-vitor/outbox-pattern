@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Outbox + CDC — Postgres vs MySQL</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'JetBrains Mono', monospace; background: #020617; min-height: 100vh; padding: 2rem; color: white; }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .header { margin-bottom: 2rem; }
+    .header-row { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
+    .pulse-dot { width: 12px; height: 12px; background: #22d3ee; border-radius: 50%; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em; }
+    .subtitle { color: #94a3b8; font-size: 0.875rem; margin-left: 1.75rem; }
+    .diagram-container { background: rgba(15, 23, 42, 0.5); border-radius: 1rem; border: 1px solid #1e293b; padding: 1.5rem; overflow-x: auto; margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 900px; display: block; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; margin-top: 1.5rem; }
+    .card { background: rgba(15, 23, 42, 0.5); border-radius: 0.75rem; border: 1px solid #1e293b; padding: 1.25rem; }
+    .card-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .card-dot { width: 8px; height: 8px; border-radius: 50%; }
+    .card-dot.cyan { background: #22d3ee; }
+    .card-dot.emerald { background: #34d399; }
+    .card-dot.violet { background: #a78bfa; }
+    .card-dot.amber { background: #fbbf24; }
+    .card-dot.rose { background: #fb7185; }
+    .card h3 { font-size: 0.875rem; font-weight: 600; }
+    .card ul { list-style: none; color: #94a3b8; font-size: 0.75rem; line-height: 1.55; }
+    .card li { margin-bottom: 0.55rem; }
+    .card code { color: #cbd5e1; }
+    .footer { text-align: center; margin-top: 1.5rem; color: #475569; font-size: 0.75rem; line-height: 1.8; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="header-row">
+        <div class="pulse-dot"></div>
+        <h1>Outbox + CDC &mdash; Postgres vs MySQL</h1>
+      </div>
+      <p class="subtitle">O mesmo padr&atilde;o, dois di&aacute;rios diferentes. A diferen&ccedil;a n&atilde;o &eacute; de sintaxe &mdash; &eacute; de <em>quem guarda o marca-p&aacute;gina</em>.</p>
+    </div>
+
+    <!-- ================== DIAGRAMA 1: os dois lado a lado ================== -->
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 660">
+        <defs>
+          <marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" /></marker>
+          <marker id="ah-v" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#a78bfa" /></marker>
+          <marker id="ah-a" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fbbf24" /></marker>
+          <marker id="ah-o" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fb923c" /></marker>
+          <marker id="ah-e" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#34d399" /></marker>
+          <marker id="ah-r" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fb7185" /></marker>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#grid)" />
+
+        <!-- topo comum -->
+        <text x="30" y="30" fill="#64748b" font-size="9">o app &eacute; o mesmo nos dois lados &mdash; grava pedido + evento numa transa&ccedil;&atilde;o s&oacute;</text>
+
+        <!-- setas comuns (atr&aacute;s) -->
+        <line x1="248" y1="75" x2="316" y2="75" stroke="#34d399" stroke-width="1.5" marker-end="url(#ah-e)"/>
+        <path d="M 250 132 L 190 132 L 190 175" fill="none" stroke="#34d399" stroke-width="1.5" marker-end="url(#ah-e)"/>
+        <path d="M 510 132 L 760 132 L 760 175" fill="none" stroke="#34d399" stroke-width="1.5" marker-end="url(#ah-e)"/>
+
+        <rect x="140" y="52" width="108" height="46" rx="6" fill="#0f172a"/>
+        <rect x="140" y="52" width="108" height="46" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="194" y="72" fill="white" font-size="11" font-weight="600" text-anchor="middle">Cliente</text>
+        <text x="194" y="87" fill="#94a3b8" font-size="8" text-anchor="middle">POST /orders</text>
+
+        <rect x="316" y="52" width="130" height="46" rx="6" fill="#0f172a"/>
+        <rect x="316" y="52" width="130" height="46" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="381" y="72" fill="white" font-size="11" font-weight="600" text-anchor="middle">Order API</text>
+        <text x="381" y="87" fill="#94a3b8" font-size="8" text-anchor="middle">orders + outbox, 1 tx</text>
+
+        <rect x="250" y="112" width="260" height="40" rx="6" fill="#0f172a"/>
+        <rect x="250" y="112" width="260" height="40" rx="6" fill="rgba(136, 19, 55, 0.25)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="380" y="129" fill="white" font-size="10" font-weight="600" text-anchor="middle">tabela outbox &mdash; id&ecirc;ntica nos dois bancos</text>
+        <text x="380" y="143" fill="#fb7185" font-size="8" text-anchor="middle">a escrita nunca &eacute; o problema. o problema &eacute; a leitura &darr;</text>
+
+        <!-- ===== POSTGRES ===== -->
+        <rect x="30" y="175" width="440" height="410" rx="12" fill="rgba(167, 139, 250, 0.05)" stroke="#a78bfa" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="46" y="197" fill="#a78bfa" font-size="12" font-weight="700">POSTGRES &mdash; WAL + replication slot</text>
+        <text x="46" y="212" fill="#64748b" font-size="8">o banco sabe quem est&aacute; lendo e onde cada leitor parou</text>
+
+        <!-- setas pg -->
+        <line x1="250" y1="285" x2="298" y2="285" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#ah-v)"/>
+        <path d="M 380 313 L 380 356" fill="none" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#ah-v)"/>
+        <path d="M 298 380 L 250 380 L 250 316" fill="none" stroke="#fbbf24" stroke-width="1.5" marker-end="url(#ah-a)"/>
+
+        <rect x="130" y="240" width="120" height="76" rx="6" fill="#0f172a"/>
+        <rect x="130" y="240" width="120" height="76" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="190" y="262" fill="white" font-size="11" font-weight="600" text-anchor="middle">WAL</text>
+        <text x="190" y="278" fill="#94a3b8" font-size="8" text-anchor="middle">wal_level=logical</text>
+        <text x="190" y="293" fill="#94a3b8" font-size="8" text-anchor="middle">apagado s&oacute; quando</text>
+        <text x="190" y="305" fill="#a78bfa" font-size="8" text-anchor="middle">TODO leitor passou</text>
+
+        <rect x="298" y="240" width="160" height="76" rx="6" fill="#0f172a"/>
+        <rect x="298" y="240" width="160" height="76" rx="6" fill="rgba(120, 53, 15, 0.35)" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="378" y="262" fill="white" font-size="11" font-weight="600" text-anchor="middle">replication slot</text>
+        <text x="378" y="278" fill="#fbbf24" font-size="8" text-anchor="middle">vive DENTRO do banco</text>
+        <text x="378" y="293" fill="#94a3b8" font-size="8" text-anchor="middle">&quot;o Debezium leu at&eacute; aqui&quot;</text>
+        <text x="378" y="306" fill="#94a3b8" font-size="8" text-anchor="middle">publication filtra no servidor</text>
+
+        <rect x="298" y="356" width="160" height="48" rx="6" fill="#0f172a"/>
+        <rect x="298" y="356" width="160" height="48" rx="6" fill="rgba(251, 146, 60, 0.3)" stroke="#fb923c" stroke-width="1.5"/>
+        <text x="378" y="375" fill="white" font-size="11" font-weight="600" text-anchor="middle">Debezium &rarr; Kafka</text>
+        <text x="378" y="391" fill="#94a3b8" font-size="8" text-anchor="middle">s&oacute; linhas de outbox trafegam</text>
+
+        <!-- falha pg -->
+        <rect x="55" y="430" width="390" height="130" rx="8" fill="rgba(136, 19, 55, 0.18)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="70" y="451" fill="#fb7185" font-size="10" font-weight="700">SE O CONECTOR CAIR</text>
+        <text x="70" y="470" fill="#e2e8f0" font-size="9">o slot congela. o Postgres se recusa a apagar o WAL</text>
+        <text x="70" y="484" fill="#e2e8f0" font-size="9">que aquele marca-p&aacute;gina ainda n&atilde;o leu.</text>
+        <text x="70" y="506" fill="#fb7185" font-size="9" font-weight="600">&rarr; disco enche. o banco INTEIRO cai.</text>
+        <text x="70" y="527" fill="#34d399" font-size="9" font-weight="600">&rarr; mas zero evento perdido. volta e retoma exato.</text>
+        <text x="70" y="548" fill="#94a3b8" font-size="8">falha BARULHENTA: quebra na sua cara, voc&ecirc; conserta.</text>
+
+        <!-- ===== MYSQL ===== -->
+        <rect x="500" y="175" width="470" height="410" rx="12" fill="rgba(34, 211, 238, 0.05)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="516" y="197" fill="#22d3ee" font-size="12" font-weight="700">MYSQL &mdash; binlog (sem slot)</text>
+        <text x="516" y="212" fill="#64748b" font-size="8">o banco n&atilde;o faz ideia de quem est&aacute; lendo nem de onde parou</text>
+
+        <!-- setas mysql -->
+        <line x1="700" y1="278" x2="748" y2="278" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#ah)"/>
+        <text x="724" y="271" fill="#64748b" font-size="7" text-anchor="middle">tudo</text>
+        <path d="M 828 313 L 828 356" fill="none" stroke="#fb923c" stroke-width="1.5" marker-end="url(#ah-o)"/>
+        <path d="M 908 313 L 908 340 L 700 340 L 700 313" fill="none" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+        <rect x="580" y="240" width="120" height="76" rx="6" fill="#0f172a"/>
+        <rect x="580" y="240" width="120" height="76" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="640" y="262" fill="white" font-size="11" font-weight="600" text-anchor="middle">binlog</text>
+        <text x="640" y="278" fill="#94a3b8" font-size="8" text-anchor="middle">binlog_format=ROW</text>
+        <text x="640" y="293" fill="#94a3b8" font-size="8" text-anchor="middle">apagado por REL&#211;GIO:</text>
+        <text x="640" y="305" fill="#fb7185" font-size="8" text-anchor="middle">30 dias, e pronto</text>
+
+        <rect x="748" y="240" width="200" height="76" rx="6" fill="#0f172a"/>
+        <rect x="748" y="240" width="200" height="76" rx="6" fill="rgba(120, 53, 15, 0.35)" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="848" y="262" fill="white" font-size="11" font-weight="600" text-anchor="middle">Debezium</text>
+        <text x="848" y="278" fill="#fbbf24" font-size="8" text-anchor="middle">marca-p&aacute;gina FORA do banco</text>
+        <text x="848" y="293" fill="#94a3b8" font-size="8" text-anchor="middle">recebe o binlog INTEIRO e</text>
+        <text x="848" y="306" fill="#94a3b8" font-size="8" text-anchor="middle">joga fora o que n&atilde;o &eacute; outbox</text>
+
+        <rect x="748" y="356" width="160" height="48" rx="6" fill="#0f172a"/>
+        <rect x="748" y="356" width="160" height="48" rx="6" fill="rgba(251, 146, 60, 0.3)" stroke="#fb923c" stroke-width="1.5"/>
+        <text x="828" y="375" fill="white" font-size="11" font-weight="600" text-anchor="middle">Kafka</text>
+        <text x="828" y="391" fill="#94a3b8" font-size="8" text-anchor="middle">mesma mensagem no fim</text>
+
+        <rect x="820" y="196" width="130" height="34" rx="6" fill="#0f172a"/>
+        <rect x="820" y="196" width="130" height="34" rx="6" fill="rgba(30, 41, 59, 0.6)" stroke="#475569" stroke-width="1.2"/>
+        <text x="885" y="210" fill="#cbd5e1" font-size="9" font-weight="600" text-anchor="middle">schema history</text>
+        <text x="885" y="222" fill="#64748b" font-size="7" text-anchor="middle">t&oacute;pico extra obrigat&oacute;rio</text>
+
+        <!-- falha mysql -->
+        <rect x="525" y="430" width="420" height="130" rx="8" fill="rgba(136, 19, 55, 0.18)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="540" y="451" fill="#fb7185" font-size="10" font-weight="700">SE O CONECTOR CAIR</text>
+        <text x="540" y="470" fill="#e2e8f0" font-size="9">nada acontece. o MySQL nem percebe. o rel&oacute;gio de</text>
+        <text x="540" y="484" fill="#e2e8f0" font-size="9">reten&ccedil;&atilde;o segue e apaga o binlog na hora marcada.</text>
+        <text x="540" y="506" fill="#34d399" font-size="9" font-weight="600">&rarr; o banco continua de p&eacute;, saud&aacute;vel.</text>
+        <text x="540" y="527" fill="#fb7185" font-size="9" font-weight="600">&rarr; voltou depois da reten&ccedil;&atilde;o? eventos PERDIDOS.</text>
+        <text x="540" y="548" fill="#94a3b8" font-size="8">falha SILENCIOSA: some evento e ningu&eacute;m recebe alarme.</text>
+
+        <!-- legenda -->
+        <text x="30" y="620" fill="white" font-size="10" font-weight="600">Legenda</text>
+        <rect x="30" y="632" width="16" height="10" rx="2" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="52" y="640" fill="#94a3b8" font-size="8">di&aacute;rio do banco</text>
+        <rect x="180" y="632" width="16" height="10" rx="2" fill="rgba(120, 53, 15, 0.35)" stroke="#fbbf24" stroke-width="1"/>
+        <text x="202" y="640" fill="#94a3b8" font-size="8">marca-p&aacute;gina / leitor</text>
+        <rect x="350" y="632" width="16" height="10" rx="2" fill="rgba(251, 146, 60, 0.3)" stroke="#fb923c" stroke-width="1"/>
+        <text x="372" y="640" fill="#94a3b8" font-size="8">Kafka</text>
+        <rect x="450" y="632" width="16" height="10" rx="2" fill="rgba(136, 19, 55, 0.18)" stroke="#fb7185" stroke-width="1"/>
+        <text x="472" y="640" fill="#94a3b8" font-size="8">modo de falha</text>
+      </svg>
+    </div>
+
+    <!-- ================== DIAGRAMA 2: a decis&atilde;o ================== -->
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 300">
+        <rect width="100%" height="100%" fill="url(#grid)" />
+
+        <text x="30" y="34" fill="white" font-size="13" font-weight="700">A troca, numa frase</text>
+
+        <rect x="30" y="55" width="450" height="90" rx="8" fill="#0f172a"/>
+        <rect x="30" y="55" width="450" height="90" rx="8" fill="rgba(76, 29, 149, 0.25)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="50" y="80" fill="#a78bfa" font-size="11" font-weight="700">POSTGRES sacrifica DISPONIBILIDADE</text>
+        <text x="50" y="102" fill="#e2e8f0" font-size="10">para garantir que nenhum evento se perca.</text>
+        <text x="50" y="124" fill="#94a3b8" font-size="9">O banco segura o di&aacute;rio at&eacute; voc&ecirc; ler. Se voc&ecirc; sumir, ele sofre junto.</text>
+
+        <rect x="520" y="55" width="450" height="90" rx="8" fill="#0f172a"/>
+        <rect x="520" y="55" width="450" height="90" rx="8" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="540" y="80" fill="#22d3ee" font-size="11" font-weight="700">MYSQL sacrifica GARANTIA</text>
+        <text x="540" y="102" fill="#e2e8f0" font-size="10">para nunca ficar ref&eacute;m de um leitor lento.</text>
+        <text x="540" y="124" fill="#94a3b8" font-size="9">O banco segue a vida. Se voc&ecirc; sumir tempo demais, o problema &eacute; seu.</text>
+
+        <text x="30" y="185" fill="white" font-size="11" font-weight="700">O que isso obriga voc&ecirc; a fazer no outbox</text>
+
+        <rect x="30" y="200" width="450" height="80" rx="8" fill="#0f172a"/>
+        <rect x="30" y="200" width="450" height="80" rx="8" fill="rgba(15, 23, 42, 0.8)" stroke="#334155" stroke-width="1.2"/>
+        <text x="48" y="222" fill="#a78bfa" font-size="9" font-weight="600">Postgres:</text>
+        <text x="48" y="240" fill="#cbd5e1" font-size="9">monitorar o lag do slot como se fosse espa&ccedil;o em disco</text>
+        <text x="48" y="256" fill="#cbd5e1" font-size="9">(porque &eacute;), e ter regra pra dropar slot &oacute;rf&atilde;o.</text>
+        <text x="48" y="272" fill="#64748b" font-size="8">at&eacute; o PG16 um failover matava o slot. PG17 tem failover slots.</text>
+
+        <rect x="520" y="200" width="450" height="80" rx="8" fill="#0f172a"/>
+        <rect x="520" y="200" width="450" height="80" rx="8" fill="rgba(15, 23, 42, 0.8)" stroke="#334155" stroke-width="1.2"/>
+        <text x="538" y="222" fill="#22d3ee" font-size="9" font-weight="600">MySQL:</text>
+        <text x="538" y="240" fill="#cbd5e1" font-size="9">manter published_at e uma varredura de reconcilia&ccedil;&atilde;o,</text>
+        <text x="538" y="256" fill="#cbd5e1" font-size="9">porque o binlog n&atilde;o &eacute; rede de seguran&ccedil;a &mdash; a tabela &eacute;.</text>
+        <text x="538" y="272" fill="#64748b" font-size="8">+ alarme se o conector parar por perto do prazo de reten&ccedil;&atilde;o.</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-header"><div class="card-dot violet"></div><h3>A limita&ccedil;&atilde;o real do MySQL</h3></div>
+        <ul>
+          <li>&bull; N&atilde;o existe marca-p&aacute;gina dentro do banco. A posi&ccedil;&atilde;o do Debezium mora fora, no Kafka Connect &mdash; o MySQL nunca &eacute; consultado sobre ela.</li>
+          <li>&bull; O binlog &eacute; apagado por tempo (padr&atilde;o 30 dias), n&atilde;o por progresso do consumidor. Conector fora do ar al&eacute;m disso = evento perdido pra sempre, sem como recuperar.</li>
+          <li>&bull; Num outbox isso &eacute; grave: o padr&atilde;o existe justamente pra garantir que o evento sai. Aqui a garantia tem prazo de validade.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div class="card-dot amber"></div><h3>Custos menores, mas reais</h3></div>
+        <ul>
+          <li>&bull; <strong>Filtro no lugar errado:</strong> o Postgres filtra no servidor (publication) e s&oacute; manda a <code>outbox</code>. O MySQL manda o binlog inteiro e o Debezium descarta o resto &mdash; banda e CPU do conector.</li>
+          <li>&bull; <strong>Pe&ccedil;a a mais:</strong> o MySQL exige um t&oacute;pico de schema history, porque o binlog n&atilde;o carrega nome nem tipo de coluna. Se ele se perde, o conector n&atilde;o sobe.</li>
+          <li>&bull; <strong>Escopo:</strong> o binlog &eacute; do servidor inteiro; o slot do Postgres &eacute; por banco.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div class="card-dot rose"></div><h3>Onde o Postgres d&oacute;i</h3></div>
+        <ul>
+          <li>&bull; Slot esquecido derruba o banco: o WAL n&atilde;o &eacute; reciclado enquanto o marca-p&aacute;gina n&atilde;o avan&ccedil;a. Um conector morto vira incidente de disco cheio.</li>
+          <li>&bull; O slot &eacute; local do n&oacute;. At&eacute; o PG16, promover uma r&eacute;plica destru&iacute;a o marca-p&aacute;gina. O PG17 trouxe failover slots (<code>failover=true</code> + <code>sync_replication_slots</code>), mas a c&oacute;pia &eacute; ass&iacute;ncrona &mdash; d&aacute; pra promover cedo demais.</li>
+          <li>&bull; Trocando em mi&uacute;dos: o Postgres transforma perda de dado em queda de servi&ccedil;o. Quase sempre o trade certo.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div class="card-dot emerald"></div><h3>O que N&Atilde;O muda</h3></div>
+        <ul>
+          <li>&bull; A escrita &eacute; id&ecirc;ntica: pedido + evento na mesma transa&ccedil;&atilde;o, mesma tabela <code>outbox</code>, mesmo c&oacute;digo de aplica&ccedil;&atilde;o.</li>
+          <li>&bull; O <code>EventRouter</code> do Debezium &eacute; o mesmo SMT nos dois. A mensagem que chega no Kafka &eacute; a mesma.</li>
+          <li>&bull; Nos dois d&aacute; pra inserir e apagar a linha na mesma transa&ccedil;&atilde;o: o INSERT j&aacute; est&aacute; no di&aacute;rio, ent&atilde;o a tabela fica vazia e o evento sai igual.</li>
+          <li>&bull; Trocar de banco n&atilde;o muda o padr&atilde;o. Muda o que voc&ecirc; precisa monitorar.</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="footer">
+      outbox-pattern &bull; docs/outbox-postgres-vs-mysql.html<br>
+      Fontes: docs Debezium (conectores Postgres/MySQL) &bull; MySQL Ref. Manual 19.1.6.4 (<code>binlog_expire_logs_seconds</code> = 2592000s) &bull; PostgreSQL 17 release notes (failover slots)
+    </p>
+  </div>
+</body>
+</html>

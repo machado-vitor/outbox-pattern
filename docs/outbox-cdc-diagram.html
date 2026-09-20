@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Outbox Pattern — Relay vs Debezium (CDC)</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: 'JetBrains Mono', monospace; background: #020617; min-height: 100vh; padding: 2rem; color: white; }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .header { margin-bottom: 2rem; }
+    .header-row { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
+    .pulse-dot { width: 12px; height: 12px; background: #22d3ee; border-radius: 50%; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em; }
+    .subtitle { color: #94a3b8; font-size: 0.875rem; margin-left: 1.75rem; }
+    .diagram-container { background: rgba(15, 23, 42, 0.5); border-radius: 1rem; border: 1px solid #1e293b; padding: 1.5rem; overflow-x: auto; }
+    svg { width: 100%; min-width: 900px; display: block; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; margin-top: 2rem; }
+    .card { background: rgba(15, 23, 42, 0.5); border-radius: 0.75rem; border: 1px solid #1e293b; padding: 1.25rem; }
+    .card-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .card-dot { width: 8px; height: 8px; border-radius: 50%; }
+    .card-dot.cyan { background: #22d3ee; }
+    .card-dot.emerald { background: #34d399; }
+    .card-dot.violet { background: #a78bfa; }
+    .card-dot.amber { background: #fbbf24; }
+    .card-dot.rose { background: #fb7185; }
+    .card h3 { font-size: 0.875rem; font-weight: 600; }
+    .card ul { list-style: none; color: #94a3b8; font-size: 0.75rem; line-height: 1.5; }
+    .card li { margin-bottom: 0.5rem; }
+    .footer { text-align: center; margin-top: 1.5rem; color: #475569; font-size: 0.75rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="header-row">
+        <div class="pulse-dot"></div>
+        <h1>Outbox Pattern — dois jeitos de publicar o mesmo evento</h1>
+      </div>
+      <p class="subtitle">A grava&ccedil;&atilde;o &eacute; id&ecirc;ntica nos dois casos. S&oacute; muda <em>quem</em> l&ecirc; a caixa de sa&iacute;da.</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 800">
+        <defs>
+          <marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+          </marker>
+          <marker id="ah-violet" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#a78bfa" />
+          </marker>
+          <marker id="ah-amber" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fbbf24" />
+          </marker>
+          <marker id="ah-orange" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fb923c" />
+          </marker>
+          <marker id="ah-emerald" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#34d399" />
+          </marker>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+          </pattern>
+        </defs>
+
+        <rect width="100%" height="100%" fill="url(#grid)" />
+
+        <!-- ============ ARROWS (desenhadas antes, ficam atr&aacute;s das caixas) ============ -->
+
+        <!-- PAINEL A -->
+        <line x1="145" y1="185" x2="196" y2="185" stroke="#34d399" stroke-width="1.5" marker-end="url(#ah-emerald)"/>
+        <text x="170" y="178" fill="#94a3b8" font-size="8" text-anchor="middle">POST</text>
+
+        <line x1="305" y1="185" x2="366" y2="185" stroke="#34d399" stroke-width="1.5" marker-end="url(#ah-emerald)"/>
+        <text x="336" y="178" fill="#94a3b8" font-size="8" text-anchor="middle">grava</text>
+
+        <!-- relay l&ecirc; a outbox -->
+        <path d="M 540 240 L 675 240 L 675 213" fill="none" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#ah-violet)"/>
+        <text x="600" y="234" fill="#a78bfa" font-size="8" text-anchor="middle">1. SELECT a cada ~1s</text>
+        <!-- relay marca published_at -->
+        <path d="M 655 213 L 655 262 L 540 262" fill="none" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="4,4" marker-end="url(#ah-violet)"/>
+        <text x="600" y="276" fill="#64748b" font-size="8" text-anchor="middle">3. marca published_at</text>
+
+        <line x1="730" y1="185" x2="788" y2="185" stroke="#fb923c" stroke-width="1.5" marker-end="url(#ah-orange)"/>
+        <text x="759" y="178" fill="#94a3b8" font-size="8" text-anchor="middle">2.</text>
+
+        <line x1="855" y1="212" x2="855" y2="243" stroke="#fb923c" stroke-width="1.5" marker-end="url(#ah-orange)"/>
+
+        <!-- PAINEL B -->
+        <line x1="145" y1="505" x2="196" y2="505" stroke="#34d399" stroke-width="1.5" marker-end="url(#ah-emerald)"/>
+        <text x="170" y="498" fill="#94a3b8" font-size="8" text-anchor="middle">POST</text>
+
+        <line x1="305" y1="505" x2="366" y2="505" stroke="#34d399" stroke-width="1.5" marker-end="url(#ah-emerald)"/>
+        <text x="336" y="498" fill="#94a3b8" font-size="8" text-anchor="middle">grava</text>
+
+        <!-- tabelas -> WAL -->
+        <line x1="440" y1="577" x2="440" y2="628" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#ah-violet)"/>
+        <text x="452" y="606" fill="#a78bfa" font-size="8">toda mudan&ccedil;a cai no di&aacute;rio</text>
+
+        <!-- WAL -> connect -->
+        <path d="M 570 655 L 690 655 L 690 608" fill="none" stroke="#fbbf24" stroke-width="1.5" marker-end="url(#ah-amber)"/>
+        <text x="628" y="649" fill="#fbbf24" font-size="8" text-anchor="middle">1. l&ecirc; o di&aacute;rio</text>
+
+        <!-- connect -> kafka -->
+        <path d="M 762 575 L 822 575 L 822 523" fill="none" stroke="#fb923c" stroke-width="1.5" marker-end="url(#ah-orange)"/>
+        <text x="800" y="592" fill="#94a3b8" font-size="8" text-anchor="middle">2. publica</text>
+
+        <!-- kafka -> consumer -->
+        <path d="M 895 530 L 895 618" fill="none" stroke="#fb923c" stroke-width="1.5" marker-end="url(#ah-orange)"/>
+
+        <!-- ============ PAINEL A ============ -->
+        <rect x="30" y="60" width="940" height="250" rx="12" fill="rgba(52, 211, 153, 0.04)" stroke="#34d399" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="46" y="82" fill="#34d399" font-size="11" font-weight="700">A &middot; RELAY (o que j&aacute; existia) &mdash; make run</text>
+        <text x="46" y="98" fill="#64748b" font-size="8">um processo do pr&oacute;prio app pergunta pro banco, de segundo em segundo, se tem evento novo</text>
+
+        <rect x="55" y="160" width="90" height="50" rx="6" fill="#0f172a"/>
+        <rect x="55" y="160" width="90" height="50" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="100" y="181" fill="white" font-size="11" font-weight="600" text-anchor="middle">Cliente</text>
+        <text x="100" y="196" fill="#94a3b8" font-size="8" text-anchor="middle">/orders</text>
+
+        <rect x="196" y="160" width="110" height="50" rx="6" fill="#0f172a"/>
+        <rect x="196" y="160" width="110" height="50" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="251" y="181" fill="white" font-size="11" font-weight="600" text-anchor="middle">Order API</text>
+        <text x="251" y="196" fill="#94a3b8" font-size="8" text-anchor="middle">Spring Boot :8080</text>
+
+        <rect x="352" y="112" width="205" height="175" rx="8" fill="transparent" stroke="#fb7185" stroke-width="1" stroke-dasharray="4,4"/>
+        <text x="362" y="128" fill="#fb7185" font-size="8">UMA transa&ccedil;&atilde;o &mdash; tudo ou nada</text>
+
+        <rect x="368" y="140" width="172" height="50" rx="6" fill="#0f172a"/>
+        <rect x="368" y="140" width="172" height="50" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="454" y="161" fill="white" font-size="11" font-weight="600" text-anchor="middle">orders</text>
+        <text x="454" y="176" fill="#94a3b8" font-size="8" text-anchor="middle">o pedido em si</text>
+
+        <rect x="368" y="215" width="172" height="52" rx="6" fill="#0f172a"/>
+        <rect x="368" y="215" width="172" height="52" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="454" y="236" fill="white" font-size="11" font-weight="600" text-anchor="middle">outbox</text>
+        <text x="454" y="251" fill="#94a3b8" font-size="8" text-anchor="middle">&quot;tem evento pra publicar&quot;</text>
+
+        <rect x="620" y="160" width="110" height="52" rx="6" fill="#0f172a"/>
+        <rect x="620" y="160" width="110" height="52" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="675" y="181" fill="white" font-size="11" font-weight="600" text-anchor="middle">Relay</text>
+        <text x="675" y="196" fill="#94a3b8" font-size="8" text-anchor="middle">pergunta a cada ~1s</text>
+
+        <rect x="790" y="160" width="130" height="52" rx="6" fill="#0f172a"/>
+        <rect x="790" y="160" width="130" height="52" rx="6" fill="rgba(251, 146, 60, 0.3)" stroke="#fb923c" stroke-width="1.5"/>
+        <text x="855" y="181" fill="white" font-size="11" font-weight="600" text-anchor="middle">Kafka</text>
+        <text x="855" y="196" fill="#94a3b8" font-size="8" text-anchor="middle">t&oacute;pico order.events</text>
+
+        <rect x="790" y="243" width="130" height="50" rx="6" fill="#0f172a"/>
+        <rect x="790" y="243" width="130" height="50" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="855" y="264" fill="white" font-size="11" font-weight="600" text-anchor="middle">Consumer</text>
+        <text x="855" y="279" fill="#94a3b8" font-size="8" text-anchor="middle">grava projection</text>
+
+        <!-- ============ PAINEL B ============ -->
+        <rect x="30" y="380" width="940" height="310" rx="12" fill="rgba(251, 191, 36, 0.04)" stroke="#fbbf24" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="46" y="402" fill="#fbbf24" font-size="11" font-weight="700">B &middot; DEBEZIUM / CDC (o que foi implementado) &mdash; make run-cdc + make connector</text>
+        <text x="46" y="418" fill="#64748b" font-size="8">ningu&eacute;m pergunta nada: um processo de fora l&ecirc; o di&aacute;rio interno do Postgres e publica na hora</text>
+
+        <rect x="55" y="480" width="90" height="50" rx="6" fill="#0f172a"/>
+        <rect x="55" y="480" width="90" height="50" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="100" y="501" fill="white" font-size="11" font-weight="600" text-anchor="middle">Cliente</text>
+        <text x="100" y="516" fill="#94a3b8" font-size="8" text-anchor="middle">/orders</text>
+
+        <rect x="196" y="480" width="110" height="50" rx="6" fill="#0f172a"/>
+        <rect x="196" y="480" width="110" height="50" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="251" y="501" fill="white" font-size="11" font-weight="600" text-anchor="middle">Order API</text>
+        <text x="251" y="516" fill="#94a3b8" font-size="8" text-anchor="middle">c&oacute;digo IGUAL</text>
+
+        <rect x="352" y="432" width="205" height="150" rx="8" fill="transparent" stroke="#fb7185" stroke-width="1" stroke-dasharray="4,4"/>
+        <text x="362" y="448" fill="#fb7185" font-size="8">UMA transa&ccedil;&atilde;o &mdash; tudo ou nada</text>
+
+        <rect x="368" y="458" width="172" height="45" rx="6" fill="#0f172a"/>
+        <rect x="368" y="458" width="172" height="45" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="454" y="477" fill="white" font-size="11" font-weight="600" text-anchor="middle">orders</text>
+        <text x="454" y="492" fill="#94a3b8" font-size="8" text-anchor="middle">o pedido em si</text>
+
+        <rect x="368" y="521" width="172" height="45" rx="6" fill="#0f172a"/>
+        <rect x="368" y="521" width="172" height="45" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="454" y="540" fill="white" font-size="11" font-weight="600" text-anchor="middle">outbox</text>
+        <text x="454" y="555" fill="#94a3b8" font-size="8" text-anchor="middle">nunca mais &eacute; consultada</text>
+
+        <rect x="352" y="630" width="218" height="50" rx="6" fill="#0f172a"/>
+        <rect x="352" y="630" width="218" height="50" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="461" y="650" fill="white" font-size="11" font-weight="600" text-anchor="middle">WAL &mdash; o di&aacute;rio do Postgres</text>
+        <text x="461" y="665" fill="#a78bfa" font-size="8" text-anchor="middle">wal_level=logical</text>
+
+        <rect x="620" y="440" width="142" height="50" rx="6" fill="#0f172a"/>
+        <rect x="620" y="440" width="142" height="50" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,3"/>
+        <text x="691" y="460" fill="#64748b" font-size="11" font-weight="600" text-anchor="middle">Relay &mdash; DESLIGADO</text>
+        <text x="691" y="475" fill="#475569" font-size="8" text-anchor="middle">relay.enabled=false</text>
+
+        <rect x="620" y="530" width="142" height="76" rx="6" fill="#0f172a"/>
+        <rect x="620" y="530" width="142" height="76" rx="6" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="691" y="550" fill="white" font-size="11" font-weight="600" text-anchor="middle">Kafka Connect</text>
+        <text x="691" y="566" fill="#94a3b8" font-size="8" text-anchor="middle">Debezium :8083</text>
+        <text x="691" y="580" fill="#94a3b8" font-size="8" text-anchor="middle">EventRouter (tradutor)</text>
+        <text x="691" y="596" fill="#fbbf24" font-size="7" text-anchor="middle">slot = marca-p&aacute;gina no di&aacute;rio</text>
+
+        <rect x="790" y="478" width="145" height="52" rx="6" fill="#0f172a"/>
+        <rect x="790" y="478" width="145" height="52" rx="6" fill="rgba(251, 146, 60, 0.3)" stroke="#fb923c" stroke-width="1.5"/>
+        <text x="862" y="499" fill="white" font-size="11" font-weight="600" text-anchor="middle">Kafka</text>
+        <text x="862" y="514" fill="#94a3b8" font-size="8" text-anchor="middle">mesma mensagem</text>
+
+        <rect x="790" y="618" width="145" height="52" rx="6" fill="#0f172a"/>
+        <rect x="790" y="618" width="145" height="52" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="862" y="639" fill="white" font-size="11" font-weight="600" text-anchor="middle">Consumer</text>
+        <text x="862" y="654" fill="#22d3ee" font-size="8" text-anchor="middle">n&atilde;o mudou 1 linha</text>
+
+        <!-- ============ LEGENDA ============ -->
+        <text x="30" y="722" fill="white" font-size="10" font-weight="600">Legenda</text>
+        <rect x="30" y="734" width="16" height="10" rx="2" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1"/>
+        <text x="52" y="742" fill="#94a3b8" font-size="8">app (Java)</text>
+        <rect x="150" y="734" width="16" height="10" rx="2" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="172" y="742" fill="#94a3b8" font-size="8">Postgres</text>
+        <rect x="270" y="734" width="16" height="10" rx="2" fill="rgba(251, 146, 60, 0.3)" stroke="#fb923c" stroke-width="1"/>
+        <text x="292" y="742" fill="#94a3b8" font-size="8">Kafka</text>
+        <rect x="380" y="734" width="16" height="10" rx="2" fill="rgba(120, 53, 15, 0.3)" stroke="#fbbf24" stroke-width="1"/>
+        <text x="402" y="742" fill="#94a3b8" font-size="8">infra nova (Debezium)</text>
+        <rect x="560" y="734" width="16" height="10" rx="2" fill="transparent" stroke="#fb7185" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="582" y="742" fill="#94a3b8" font-size="8">fronteira da transa&ccedil;&atilde;o</text>
+        <rect x="740" y="734" width="16" height="10" rx="2" fill="rgba(30, 41, 59, 0.5)" stroke="#475569" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="762" y="742" fill="#94a3b8" font-size="8">desligado &mdash; nunca os dois juntos</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot rose"></div>
+          <h3>O que n&atilde;o muda</h3>
+        </div>
+        <ul>
+          <li>&bull; A API grava o pedido e o evento na <strong>mesma transa&ccedil;&atilde;o</strong>. Ou os dois existem, ou nenhum.</li>
+          <li>&bull; A mensagem que chega no Kafka &eacute; id&ecirc;ntica: mesma chave, mesmo conte&uacute;do, mesmos cabe&ccedil;alhos.</li>
+          <li>&bull; Nenhuma linha de <code>src/</code> foi alterada &mdash; essa era a prova.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot amber"></div>
+          <h3>O que muda</h3>
+        </div>
+        <ul>
+          <li>&bull; Ningu&eacute;m consulta a tabela <code>outbox</code>. O Debezium l&ecirc; o di&aacute;rio interno do banco.</li>
+          <li>&bull; Lat&ecirc;ncia cai de ~1s de polling pra quase imediato.</li>
+          <li>&bull; <code>published_at</code> fica parado &mdash; e isso &eacute; esperado, n&atilde;o bug.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>O pre&ccedil;o</h3>
+        </div>
+        <ul>
+          <li>&bull; Um container a mais pra operar (Kafka Connect).</li>
+          <li>&bull; O marca-p&aacute;gina (replication slot) segura o di&aacute;rio: Debezium fora do ar por muito tempo = disco enchendo.</li>
+          <li>&bull; Relay + Debezium ligados juntos = todo evento publicado duas vezes.</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="footer">
+      outbox-pattern &bull; docs/outbox-cdc-diagram.html
+    </p>
+  </div>
+</body>
+</html>

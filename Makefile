@@ -49,12 +49,12 @@ test:          ## run the integration tests (starts its own postgres + kafka)
 run:           ## run api + relay + consumer  (make run RELAY=false to stop the relay)
 	java -jar $(JAR) --outbox.relay.enabled=$(or $(RELAY),true)
 
-run-cdc:       ## run api + consumer with the relay off
+run-cdc:       ## run api + consumer with the relay off -- debezium publishes instead
 	java -jar $(JAR) --outbox.relay.enabled=false
 
 ## --- change data capture (debezium) ---------------------------------------
 
-connector:     ## register the debezium outbox connector
+connector:     ## register the debezium outbox connector (idempotent)
 	@jq .config connect/outbox-connector.json | curl -sf -XPUT $(CONNECT)/connectors/outbox-connector/config \
 	  -H 'content-type: application/json' --data-binary @- > /dev/null
 	@echo "outbox-connector registered"
@@ -62,7 +62,7 @@ connector:     ## register the debezium outbox connector
 connector-status: ## connector and task state
 	@curl -sf $(CONNECT)/connectors/outbox-connector/status | jq .
 
-connector-rm:  ## delete the connector
+connector-rm:  ## delete the connector (the replication slot survives)
 	@curl -sf -XDELETE $(CONNECT)/connectors/outbox-connector && echo "deleted"
 
 psql:          ## interactive shell on postgres

@@ -123,32 +123,65 @@ Stop it, `make run` normally, and the relay drains the backlog within a second.
 
 ---
 
-## Running it with Debezium instead of the relay
+## The same outbox, read by Debezium instead
+
+The relay polls. Change data capture reads the write-ahead log, so the same
+outbox rows reach the same topic with no query against the table at all.
+Nothing in `src/` changes — the relay is simply switched off and Debezium takes
+its place.
 
 ```sh
-make up
+make up          # now also starts kafka connect on :8083
 make migrate
-make connector
-make run-cdc
+make connector   # register the debezium postgres connector
+make run-cdc     # api + consumer, relay OFF
+make load N=5
+make tables      # orders 5 | unpublished 5 | projected 5
 ```
 
-`published_at` is no longer updated: the replication slot tracks what has been
-published, not the table.
+`unpublished` staying at 5 is the point, not a bug: nobody is updating
+`published_at` any more. The WAL is the record of what was published, and the
+connector's replication slot is the bookmark into it.
 
-Run the relay or the connector, never both.
+**Run one or the other, never both.** With the connector registered and the
+relay on, every event is published twice — once by each. `make run-cdc` is
+`make run RELAY=false` with a name that says why.
 
-| Setting | Value |
+### What makes it work
+
+| Piece | Why |
 |---|---|
-| `wal_level` | `logical` (in `docker-compose.yml`) |
-| `plugin.name` | `pgoutput` |
-| `slot.name` | `outbox_slot` |
-| `table.include.list` | `public.outbox` |
-| `snapshot.mode` | `no_data` |
+| `wal_level=logical` in `docker-compose.yml` | The default (`replica`) logs enough to recover a crash, not enough to reconstruct rows. Without it the connector cannot start |
+| `plugin.name=pgoutput` | Postgres' built-in logical decoding output plugin — no extension to install |
+| `slot.name=outbox_slot` | The replication slot is the connector's durable position in the WAL. It survives `make connector-rm`, which is what makes a restart resume rather than replay |
+| `table.include.list=public.outbox` | Only the outbox is captured. `orders` changes are private to the service |
+| `snapshot.mode=no_data` | An outbox is a queue, not state. Replaying every historical row on first start would republish events that already went out |
 
-The `EventRouter` SMT maps `aggregate_id` to the message key, `payload` to the
-value, and `event_id` / `event_type` to headers, on topic `order.events`.
+The `EventRouter` SMT is what turns a raw CDC row event into the same message
+the relay produced. Mapped onto this project's column names in
+`connect/outbox-connector.json`:
 
-Replication slot state:
+| SMT option | Column | Becomes |
+|---|---|---|
+| `table.field.event.key` | `aggregate_id` | The Kafka message key |
+| `table.field.event.payload` | `payload` | The message value, unwrapped from Debezium's `before`/`after` envelope |
+| `table.fields.additional.placement` | `event_id`, `event_type` | The two headers the consumer reads |
+| `route.topic.replacement` | — | Pinned to `order.events`, so the existing consumer and the existing topic still apply |
+
+The published contract is byte-for-byte what the relay produced — same key,
+same payload, same `event_id` and `event_type` headers — which is why
+`OrderProjectionConsumer` did not need a line changed. Debezium adds its own
+`__debezium.context.*` headers alongside; the consumer ignores them.
+
+### Where the two differ
+
+Latency drops from ~1s of polling to as fast as the WAL is read. The outbox
+table is never queried, so it costs nothing to have millions of rows in it —
+but nothing prunes it either, and `published_at` is now dead weight. The
+failure modes move: a stopped connector leaves its replication slot behind,
+and Postgres will not recycle WAL a slot still needs, so a connector that stays
+down long enough fills the disk. That is the real operational trade of CDC, and
+`make connector-rm` deliberately leaves the slot in place so it is visible:
 
 ```sh
 make psql
@@ -182,15 +215,15 @@ make psql
 | `make test` | Run the integration tests — starts its own Postgres and Kafka |
 | `make run` | Run api + relay + consumer |
 | `make run RELAY=false` | Same, with the relay disabled — events pile up in `outbox` |
-| `make run-cdc` | api + consumer with the relay off |
+| `make run-cdc` | api + consumer with the relay off, for when Debezium is publishing |
 
 ### Change data capture
 
 | Target | What it does |
 |---|---|
-| `make connector` | Register the Debezium outbox connector |
+| `make connector` | Register the Debezium outbox connector on Kafka Connect (idempotent) |
 | `make connector-status` | Connector and task state |
-| `make connector-rm` | Delete the connector |
+| `make connector-rm` | Delete the connector — the replication slot stays behind on purpose |
 
 ### Watching it work
 
@@ -245,9 +278,8 @@ correctness decisions rather than tuning, and are commented in place.
 | `projected` lags behind `orders` forever | The consumer is not running, or the topic is missing — run `make topic` |
 | Port 5432, 8080, 8081 or 9092 already in use | Something else is bound to it; stop it or change the mapping |
 | `make connector` fails to connect | Kafka Connect is not up yet — `make ps` and wait for `outbox-connect` to be healthy |
-| Connector state is `FAILED` | `make connector-status` prints the trace. Most often `wal_level` is still `replica` — `make reset && make up` |
+| Connector state is `FAILED` | `make connector-status` prints the trace. Most often `wal_level` is still `replica` — `make reset && make up` recreates Postgres with the right flags |
 | Every event arrives twice | The relay and the connector are both running — use `make run-cdc`, not `make run` |
-| Disk filling up with no connector running | An orphaned replication slot — re-register the connector, or `SELECT pg_drop_replication_slot('outbox_slot')` |
 
 ---
 
@@ -256,5 +288,6 @@ correctness decisions rather than tuning, and are commented in place.
 A POC, not a production outbox: no concurrent relays (the claim is a plain
 `SELECT` — `FOR UPDATE SKIP LOCKED` is the fix), no retry/backoff/DLQ, no
 retention on the `outbox` table, ~1s of publish latency from polling, no
-metrics, and no monitoring of replication-slot lag. Each is a real concern;
-none of them is the pattern itself.
+metrics. Each is a real concern; none of them is the pattern itself. The CDC
+alternative is here (see above), but only as a POC too: one connector, no
+schema registry, no monitoring of replication-slot lag.
